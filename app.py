@@ -21,6 +21,7 @@ ADMIN_PASSWORD = os.environ["ADMIN_PASSWORD"]
 SITE_API_SECRET = os.environ.get("SITE_API_SECRET", "")
 CONTACT_ADMIN_URL = os.environ.get("CONTACT_ADMIN_URL", "")   # যেমন https://t.me/yourname
 CREDITS_PER_DAY = int(os.environ.get("CREDITS_PER_DAY", "2"))
+TRIAL_MINUTES = int(os.environ.get("TRIAL_MINUTES", "30"))   # duration_hours=0 মানে free trial
 
 app = Flask(__name__)
 app.secret_key = os.environ["FLASK_SECRET"]
@@ -64,6 +65,11 @@ def make_keys(count, hours, note="", reseller_id=None):
     return sb("POST", "licenses", body=rows)
 
 
+def lic_span(lic):
+    h = lic["duration_hours"] or 0
+    return timedelta(minutes=TRIAL_MINUTES) if h == 0 else timedelta(hours=h)
+
+
 def get_command():
     rows = sb("GET", "settings", params={"key": "eq.main_command"})
     return rows[0]["value"] if rows else ""
@@ -84,38 +90,38 @@ def verify():
     key = (data.get("key") or "").strip().upper()
     device = (data.get("device_id") or "").strip()
     if not key or not device:
-        return jsonify(ok=False, error="Key বা device পাওয়া যায়নি"), 400
+        return jsonify(ok=False, error="Key or device missing"), 400
     ip = client_ip()
 
     rows = sb("GET", "licenses", params={"key": f"eq.{key}"})
     if not rows:
-        return jsonify(ok=False, error="ভুল key"), 404
+        return jsonify(ok=False, error="Invalid key"), 404
     lic = rows[0]
     if lic["revoked"]:
         log_use(lic, device, ip, "revoked")
-        return jsonify(ok=False, error="এই key বাতিল করা হয়েছে"), 403
+        return jsonify(ok=False, error="This key has been revoked"), 403
 
     if not lic["device_id"]:
-        exp = now() + timedelta(hours=lic["duration_hours"])
+        exp = now() + lic_span(lic)
         upd = sb("PATCH", "licenses",
                  params={"id": f"eq.{lic['id']}", "device_id": "is.null"},
                  body={"device_id": device, "first_ip": ip,
                        "activated_at": now().isoformat(),
                        "expires_at": exp.isoformat()})
         if not upd:
-            return jsonify(ok=False, error="আবার চেষ্টা করুন"), 409
+            return jsonify(ok=False, error="Please try again"), 409
         lic = upd[0]
     elif lic["device_id"] != device:
         log_use(lic, device, ip, "wrong_device")
-        return jsonify(ok=False, error="এই key অন্য ডিভাইসে ব্যবহার হয়েছে"), 403
+        return jsonify(ok=False, error="This key is already used on another device"), 403
 
     if parse(lic["expires_at"]) < now():
         log_use(lic, device, ip, "expired")
-        return jsonify(ok=False, error="Key-এর মেয়াদ শেষ"), 403
+        return jsonify(ok=False, error="Key expired"), 403
 
     cmd = get_command()
     if not cmd:
-        return jsonify(ok=False, error="সার্ভারে মেইন কমান্ড সেট করা নেই"), 500
+        return jsonify(ok=False, error="Server command is not configured"), 500
 
     try:
         sb("PATCH", "licenses", params={"id": f"eq.{lic['id']}"},
@@ -274,6 +280,11 @@ form.i{display:inline-flex;gap:6px;align-items:center;margin:0}
 .credit{font-size:32px;font-weight:900}.credit small{font-size:14px;color:var(--mut);font-weight:700}
 .est{font-weight:900;color:var(--pri)}
 code.cmd{display:block;background:#e9ecf8;border-radius:16px;box-shadow:var(--in);padding:12px;word-break:break-all;font-weight:700;margin-bottom:10px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(88px,1fr));gap:10px;text-align:center}
+.stats b{display:block;font-size:24px;font-weight:900}.stats span{font-size:12px;color:var(--mut);font-weight:700}
+.ordno{font-weight:900;color:var(--pri);font-size:15px}
+.chg{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:10px 0 0;padding-top:10px;border-top:1px solid #dde1f1;font-size:12px;color:var(--mut);font-weight:700}
+.chg input{padding:8px 10px;width:62px;font-size:13px}
 a.back{color:var(--mut);text-decoration:none;font-weight:700}
 table.lg{width:100%;border-collapse:collapse;font-size:13px}table.lg td,table.lg th{padding:8px 6px;text-align:left;border-top:1px solid #dde1f1}
 """
@@ -301,9 +312,12 @@ document.querySelectorAll('form').forEach(f=>f.addEventListener('submit',e=>{
 }));
 window.addEventListener('pageshow',e=>{if(e.persisted){document.querySelectorAll('form').forEach(f=>{
   delete f.dataset.busy;f.querySelectorAll('button').forEach(b=>{b.disabled=false;if(b.dataset.old)b.textContent=b.dataset.old})})}});
+const ks=document.getElementById('ksearch');
+if(ks){ks.addEventListener('input',()=>{const q=ks.value.trim().toLowerCase().replace(/^#/,'');
+  document.querySelectorAll('.kc[data-k]').forEach(c=>{c.style.display=(!q||c.dataset.k.includes(q))?'':'none'})})}
 const gf=document.getElementById('genform'), est=document.getElementById('est');
-if(gf&&est){const upd=()=>{const h=(+gf.days.value||0)*24+(+gf.hours.value||0);const c=Math.max(1,+gf.count.value||1);
-  est.textContent=h>0?Math.ceil(h/24)*__PER_DAY__*c:0};gf.addEventListener('input',upd);upd()}
+if(gf&&est){const upd=()=>{const d=+gf.days.value||0;const c=Math.max(1,+gf.count.value||1);
+  est.textContent=d>0?d*__PER_DAY__*c:0};gf.addEventListener('input',upd);upd()}
 """.replace("__PER_DAY__", str(CREDITS_PER_DAY))
 
 LOGIN = """<!doctype html><html lang=bn><meta charset=utf-8>
@@ -373,20 +387,35 @@ DASH = """<!doctype html><html lang=bn><head><meta charset=utf-8>
 </div>
 {% endif %}
 
+<div class=card><div class=stats>
+ <div><b>{{stats.total}}</b><span>মোট অর্ডার</span></div>
+ <div><b style="color:#12805a">{{stats.active}}</b><span>চালু</span></div>
+ <div><b style="color:#a06310">{{stats.unused}}</b><span>অব্যবহৃত</span></div>
+ <div><b style="color:#b3263d">{{stats.expired}}</b><span>মেয়াদ শেষ</span></div>
+ <div><b style="color:#b3263d">{{stats.revoked}}</b><span>বাতিল</span></div>
+</div></div>
+
 {% if role=='reseller' %}
 <div class=card><div class=credit>💎 {{me.credits}} <small>credits</small></div>
-<div class=sub>প্রতিদিন = {{per_day}} credit · ঘন্টা দিলেও পুরো দিন ধরা হবে</div></div>
+<div class=sub>প্রতিদিন = {{per_day}} credit</div></div>
 {% endif %}
 
 <div class=card><h3>➕ নতুন Key বানান</h3>
 <form method=post action="/generate" id=genform class=row>
  <input type=hidden name=req_id value="{{rid()}}">
- <div><label>দিন</label><input type=number name=days value=0 min=0 style="width:88px"></div>
- <div><label>ঘন্টা</label><input type=number name=hours value=0 min=0 style="width:88px"></div>
+ <div><label>দিন</label><input type=number name=days value=1 min=1 style="width:88px"></div>
  <div><label>কয়টা key</label><input type=number name=count value=1 min=1 max=100 style="width:100px"></div>
  <div><label>নোট (ক্রেতার নাম)</label><input name=note maxlength=100></div>
  <button class=btn>✨ Generate</button>
  {% if role=='reseller' %}<div class=sub style="margin:0 0 12px">খরচ: <span class=est id=est>0</span> credit</div>{% endif %}
+</form></div>
+
+<div class=card><h3>🎁 Free Trial ({{trial_min}} min)</h3>
+<form method=post action="/trial" class=row>
+ <input type=hidden name=req_id value="{{rid()}}">
+ <div><label>নোট (ক্রেতার নাম)</label><input name=note maxlength=100></div>
+ <button class="btn green">🎁 Free Trial Key</button>
+ <div class=sub style="margin:0 0 12px">কোনো credit কাটবে না</div>
 </form></div>
 
 {% if role=='admin' %}
@@ -429,14 +458,16 @@ DASH = """<!doctype html><html lang=bn><head><meta charset=utf-8>
 {% endif %}
 
 <div class=card><h3>🗝️ {{'সব' if role=='admin' else 'আপনার'}} Key ({{rows|length}})</h3>
+{% if role=='reseller' %}<div class=sub style="margin:-6px 0 10px">⚡ Charge করলে প্রতিদিন {{per_day}} credit কাটবে</div>{% endif %}
+<input id=ksearch placeholder="🔍 নাম্বার / key / নোট / রিসেলার খুঁজুন" style="width:100%;margin-bottom:14px">
 <div class=klist>
 {% for r in rows %}
- <div class=kc>
-  <div class=kc-h><span class=kcode>{{r.key}}</span>
+ <div class=kc data-k="{{ (r.no|string ~ ' ' ~ r.key ~ ' ' ~ (r.note or '') ~ ' ' ~ r.by ~ ' ' ~ r.status)|lower }}">
+  <div class=kc-h><span class=ordno>#{{r.no}}</span><span class=kcode>{{r.key}}</span>
    <button type=button class="btn mini gray" data-copy="{{r.key}}">📋</button>
    <span class="badge s-{{r.status}}">{{r.status}}</span></div>
   <div class=meta>
-   <div>মেয়াদ<b>{{r.duration_hours//24}}d {{r.duration_hours%24}}h</b></div>
+   <div>মেয়াদ<b>{% if r.duration_hours == 0 %}Free trial · {{trial_min}} min{% else %}{{r.duration_hours//24}} দিন{% if r.duration_hours%24 %} {{r.duration_hours%24}}h{% endif %}{% endif %}</b></div>
    <div>শেষ হবে<b>{{(r.expires_at or '—')[:16].replace('T',' ')}}</b></div>
    <div>ডিভাইস<b>{{(r.device_id or '—')[:8]}}</b></div>
    <div>IP · ব্যবহার<b>{{r.last_ip or '—'}} · {{r.use_count or 0}}×</b></div>
@@ -449,7 +480,11 @@ DASH = """<!doctype html><html lang=bn><head><meta charset=utf-8>
    {% else %}<form class=i method=post action="/act/{{r.id}}/revoke"><button class="btn mini red">Revoke</button></form>{% endif %}
    {% if r.device_id %}<form class=i method=post action="/act/{{r.id}}/reset"><button class="btn mini gray">Reset device</button></form>{% endif %}
    {% if role=='admin' %}<form class=i method=post action="/act/{{r.id}}/delete" onsubmit="return confirm('Delete?')"><button class="btn mini red">✕</button></form>{% endif %}
-  </div></div>
+  </div>
+  {% if not r.revoked %}<form class=chg method=post action="/recharge/{{r.id}}"><input type=hidden name=req_id value="{{rid()}}">
+   ⚡ Charge:<input type=number name=days value=1 min=1>দিন
+   <button class="btn mini green">⚡ Charge</button></form>{% endif %}
+ </div>
 {% endfor %}</div></div>
 
 </div><script>{{js|safe}}</script></body></html>"""
@@ -477,9 +512,14 @@ def build_dash(new_keys=None):
             r["status"] = "expired"
         else:
             r["status"] = "active"
+    for i, r in enumerate(rows):          # rows নতুন→পুরনো; পুরনোটা #1
+        r["no"] = len(rows) - i
+    stats = {"total": len(rows), "active": 0, "unused": 0, "expired": 0, "revoked": 0}
+    for r in rows:
+        stats[r["status"]] += 1
     return render_template_string(
         DASH, css=CSS, js=JS, role=role, rows=rows, resellers=resellers,
-        counts=counts, me=getattr(g, "reseller", None),
+        counts=counts, stats=stats, trial_min=TRIAL_MINUTES, me=getattr(g, "reseller", None),
         new_keys=new_keys, keys_text="\n".join(new_keys or []),
         per_day=CREDITS_PER_DAY, contact=CONTACT_ADMIN_URL,
         command=get_command() if role == "admin" else "", host=base_url())
@@ -496,15 +536,14 @@ def dashboard():
 def generate():
     try:
         days = max(0, int(request.form.get("days") or 0))
-        hrs = max(0, int(request.form.get("hours") or 0))
         count = max(1, min(int(request.form.get("count") or 1), 100))
     except ValueError:
         flash("সংখ্যা ঠিকমতো দিন")
         return redirect(url_for("dashboard"))
-    hours = days * 24 + hrs
+    hours = days * 24
     note = request.form.get("note", "")[:100]
     if hours <= 0:
-        flash("দিন বা ঘন্টা দিন")
+        flash("কয় দিনের key হবে সেটা দিন")
         return redirect(url_for("dashboard"))
 
     rid, cost = None, 0
@@ -540,6 +579,83 @@ def generate():
     return build_dash(new_keys=[k["key"] for k in keys])
 
 
+@app.post("/trial")
+@login_required()
+def trial():
+    """Free trial key (TRIAL_MINUTES মিনিট, credit লাগে না)। duration_hours=0 দিয়ে চিহ্নিত।"""
+    if not once():
+        return redirect(url_for("dashboard"))
+    rid = g.reseller["id"] if session["role"] == "reseller" else None
+    note = ("TRIAL " + request.form.get("note", "")).strip()[:100]
+    try:
+        keys = make_keys(1, 0, note, rid)
+    except Exception:
+        flash("Trial key বানানো যায়নি, আবার চেষ্টা করুন")
+        return redirect(url_for("dashboard"))
+    return build_dash(new_keys=[k["key"] for k in keys])
+
+
+@app.post("/recharge/<lid>")
+@login_required()
+def recharge(lid):
+    """একটা key-র মেয়াদ বাড়ায়। অ্যাডমিনের ফ্রি, রিসেলারের credit কাটে।"""
+    try:
+        days = max(0, int(request.form.get("days") or 0))
+    except ValueError:
+        flash("সংখ্যা ঠিকমতো দিন")
+        return redirect(url_for("dashboard"))
+    hours = days * 24
+    if hours <= 0:
+        flash("কয় দিন charge হবে সেটা দিন")
+        return redirect(url_for("dashboard"))
+
+    q = {"id": f"eq.{lid}"}
+    if session["role"] == "reseller":
+        q["reseller_id"] = f"eq.{g.reseller['id']}"       # শুধু নিজের key
+    rows = sb("GET", "licenses", params=q)
+    if not rows:
+        abort(404)
+    lic = rows[0]
+    if lic["revoked"]:
+        flash("বাতিল key-তে charge করা যায় না, আগে Unrevoke করুন")
+        return redirect(url_for("dashboard"))
+
+    cost, old_credits = 0, None
+    if session["role"] == "reseller":
+        cost = key_cost(hours)
+        if g.reseller["credits"] < cost:
+            flash(f"Credit কম। আছে {g.reseller['credits']}, লাগবে {cost}")
+            return redirect(url_for("dashboard"))
+
+    if not once():
+        return redirect(url_for("dashboard"))
+
+    if cost:
+        old_credits = g.reseller["credits"]
+        upd = sb("PATCH", "resellers",
+                 params={"id": f"eq.{g.reseller['id']}", "credits": f"eq.{old_credits}"},
+                 body={"credits": old_credits - cost})
+        if not upd:
+            flash("আবার চেষ্টা করুন")
+            return redirect(url_for("dashboard"))
+
+    body = {"duration_hours": (lic["duration_hours"] or 0) + hours}
+    if lic["expires_at"]:          # চালু/মেয়াদোত্তীর্ণ: বাকি সময়ের উপর (বা এখন থেকে) যোগ
+        base = max(parse(lic["expires_at"]), now())
+        body["expires_at"] = (base + timedelta(hours=hours)).isoformat()
+    try:
+        sb("PATCH", "licenses", params={"id": f"eq.{lid}"}, body=body)
+    except Exception:
+        if cost:
+            sb("PATCH", "resellers", params={"id": f"eq.{g.reseller['id']}"},
+               body={"credits": old_credits})
+        flash("Charge হয়নি, credit ফেরত দেওয়া হয়েছে। আবার চেষ্টা করুন")
+        return redirect(url_for("dashboard"))
+    log_use(lic, lic.get("device_id") or "-", client_ip(), "recharge")
+    flash(f"✅ {lic['key']} এ {days} দিন charge হয়েছে" + (f" (খরচ {cost} credit)" if cost else ""))
+    return redirect(url_for("dashboard"))
+
+
 @app.post("/act/<lid>/<action>")
 @login_required()
 def act(lid, action):
@@ -569,7 +685,7 @@ LOGS = """<!doctype html><html lang=bn><meta charset=utf-8>
 <div class=card style="overflow-x:auto"><table class=lg>
 <tr><th>সময় (UTC)</th><th>IP</th><th>ডিভাইস</th><th>ফলাফল</th></tr>
 {% for l in logs %}<tr><td>{{l.created_at[:19].replace('T',' ')}}</td><td>{{l.ip}}</td><td>{{(l.device_id or '')[:8]}}</td>
-<td><span class="badge {{'s-active' if l.result=='ok' else 's-off'}}" style="margin:0">{{l.result}}</span></td></tr>{% endfor %}
+<td><span class="badge {{'s-active' if l.result in ('ok','recharge') else 's-off'}}" style="margin:0">{{l.result}}</span></td></tr>{% endfor %}
 </table></div></div></body>"""
 
 
