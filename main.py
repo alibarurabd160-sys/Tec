@@ -5,7 +5,7 @@ Everything lives in this one file: API, Supabase storage, login, admin UI.
 
 Environment variables (set these on Render / Railway):
     SUPABASE_URL     https://onqfytbnimanjvczrpbl.supabase.co   (default already set)
-    SUPABASE_KEY     your Supabase *secret* key  (REQUIRED - never put it in code)
+    SUPABASE_KEY     optional - key is already set in code below; an env var overrides it
     ADMIN_USER       admin login name           (default: admin)
     ADMIN_PASS       admin login password       (default: admin123 -> change it!)
     SESSION_SECRET   any long random string     (optional, keeps logins stable)
@@ -33,7 +33,7 @@ from jinja2 import Environment
 #  Settings
 # =====================================================================
 SUPABASE_URL = os.getenv("SUPABASE_URL", "https://onqfytbnimanjvczrpbl.supabase.co").rstrip("/")
-SUPABASE_KEY = os.getenv("SUPABASE_KEY", "").strip()
+SUPABASE_KEY = os.getenv("SUPABASE_KEY", "sb_secret_KCDpVMpvb7DiTHmw-ludcg_BMgx5b-q").strip()
 TABLE = "app_config"
 
 ADMIN_USER = os.getenv("ADMIN_USER", "admin")
