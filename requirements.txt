@@ -5,3 +5,4 @@ jinja2==3.1.4
 python-multipart==0.0.9
 requests
 pyotp
+beautifulsoup4
