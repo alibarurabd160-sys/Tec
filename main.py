@@ -45,7 +45,7 @@ if not logger.handlers:
 # BOT SETTINGS  -  edit these values, save the file, restart the bot
 # ==========================================
 # Telegram bot token (from @BotFather). Change it here and restart = the bot changes.
-BOT_TOKEN = "9277892362:AAHgfem2Ncnk4rkzi6qghgNLuOvasz0pBrQ"
+BOT_TOKEN = "9277892362:AAGJrkSP7NJhRq8EgNgA8f77qUpUO7-NIjE"
 
 # Supabase database (Project Settings > API).
 #   SUPABASE_URL : https://xxxxxxxx.supabase.co
